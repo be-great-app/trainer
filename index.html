@@ -149,6 +149,14 @@ details p{margin:6px 0 0;font-size:13.2px}
 .cnote{margin-top:12px;padding:11px 13px;border-radius:14px;border:1px solid rgba(255,160,120,.45);background:var(--gold-t)}
 .cnote b{display:block;color:var(--gold);font-size:10.12px;letter-spacing:.14em;text-transform:uppercase;margin-bottom:5px}
 .cnote p{margin:0;font-size:13.2px;line-height:1.5}
+.cnote.cnew{border-color:var(--acc);background:var(--acc-t)}.cnote.cnew b{color:var(--acc)}
+.ccard{display:block;border:1px solid rgba(240,98,58,.55)}.ccard .cch{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.ccard .cch span{color:var(--acc);font-size:12px;font-weight:600}.ccard p{margin:6px 0 0;font-size:13px;line-height:1.5;color:var(--ink)}
+.cmk{color:var(--acc);font-weight:600}
+.seg{display:flex;gap:6px;margin:14px 0 4px}.seg button{flex:1;height:42px;border:1px solid var(--line);border-radius:999px;background:var(--chip);color:var(--ink);font:600 11.5px var(--sans);letter-spacing:.06em;text-transform:uppercase}.seg button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.dts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.dts input{text-align:center;padding:10px 6px}
+.pv{margin-top:10px}.pv td{vertical-align:top}.pv .new{color:var(--gold);font-size:10.5px;display:block}.pv .sst{color:var(--acc);font-weight:700;margin-right:4px}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.thumbs img{width:86px;height:86px;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
+.pend{border:1px dashed rgba(255,160,120,.7)}.pend b{color:var(--gold)}.ced textarea{margin-top:6px}
 .sxn{grid-column:1/4;font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;margin:-2px 0 -2px 2px}
 .sxl{font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;margin-bottom:6px}
 .rh{margin:18px 4px 8px;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--gold)}
@@ -306,8 +314,11 @@ const DEMO = [
 let S = Object.assign({ api: '', token: '', step: 2.5, demo: false, role: 'write', readToken: '', bars: {}, plates: [20, 15, 10, 5, 2.5, 1.25] }, store.get('settings', {}));
 if (!S.bars || typeof S.bars !== 'object') S.bars = {};
 if (!Array.isArray(S.plates) || !S.plates.length) S.plates = [20, 15, 10, 5, 2.5, 1.25];
-let DB = Object.assign({ program: [], log: [], sessions: [] }, store.get('db', {}));
-let Q = Object.assign({ sets: {}, sessions: {} }, store.get('queue', {}));
+let DB = Object.assign({ program: [], log: [], sessions: [], comments: [] }, store.get('db', {}));
+let Q = Object.assign({ sets: {}, sessions: {}, comments: {} }, store.get('queue', {}));
+if (!Array.isArray(DB.comments)) DB.comments = [];
+if (!Q.comments) Q.comments = {};
+if (!S.seenC || typeof S.seenC !== 'object') S.seenC = {};
 const saveS = () => store.set('settings', S), saveDB = () => store.set('db', DB), saveQ = () => store.set('queue', Q);
 const coach = () => S.role === 'read';
 const notesMap = {};   // коментар/відео вправи до першого збереженого підходу
@@ -320,7 +331,7 @@ let charts = [];
   const wasDemo = S.demo;
   S.api = q.get('api'); S.token = q.get('token') || ''; S.demo = false;
   if (q.get('coach') === '1') S.role = 'read';
-  if (wasDemo) { DB = { program: [], log: [], sessions: [] }; Q = { sets: {}, sessions: {} }; saveDB(); saveQ(); }
+  if (wasDemo) { DB = { program: [], log: [], sessions: [], comments: [] }; Q = { sets: {}, sessions: {}, comments: {} }; saveDB(); saveQ(); }
   saveS();
   history.replaceState(null, '', location.pathname + location.hash);
 })();
@@ -346,6 +357,8 @@ const normL = r => ({ id: String(r.id), saved_at: String(r.saved_at || ''), week
   rir: num(r.rir), is_warmup: flag(r.is_warmup), comment: String(r.comment || ''), video_url: String(r.video_url || '') });
 const normSess = r => ({ id: String(r.id), date: normDate(r.date), week: +r.week, day_no: +r.day_no, started_at: String(r.started_at || ''),
   finished_at: String(r.finished_at || ''), wellbeing_1_5: num(r.wellbeing_1_5), comment: String(r.comment || '') });
+const normC = r => ({ id: String(r.id), saved_at: String(r.saved_at || ''), week: +r.week, day_no: +r.day_no, order: +r.order,
+  exercise: String(r.exercise || ''), text: String(r.text || '').trim(), author: String(r.author || 'coach') });
 function mergeById(list, pend) {
   const m = new Map(list.map(x => [x.id, x]));
   for (const [id, v] of Object.entries(pend)) { if (v._delete) m.delete(id); else m.set(id, v); }
@@ -375,6 +388,8 @@ async function refresh(silent) {
     DB.program = j.program.map(normP).filter(Boolean);
     DB.log = mergeById(j.log.map(normL), Q.sets);
     DB.sessions = mergeById(j.sessions.map(normSess), Q.sessions);
+    DB.comments = mergeById((j.comments || []).map(normC), Q.comments);
+    DB.pending = Array.isArray(j.pending) ? j.pending : [];
     saveDB(); lastErr = '';
     const r = route()[0];
     if (!['ex', 'finish', 'settings'].includes(r)) render(true);
@@ -382,24 +397,25 @@ async function refresh(silent) {
   } catch (e) { lastErr = e.message; if (!silent) toast('Не вдалося оновити: ' + e.message); updSync(); return false; }
 }
 async function flush() {
-  if (flushing || !S.api || S.demo || coach() || !navigator.onLine) { updSync(); return; }
-  const sets = Object.values(Q.sets), sessions = Object.values(Q.sessions);
-  if (!sets.length && !sessions.length) { updSync(); return; }
+  if (flushing || !S.api || S.demo || !navigator.onLine) { updSync(); return; }
+  // Тренер надсилає лише свої коментарі; учениця — підходи й сесії
+  const sets = coach() ? [] : Object.values(Q.sets), sessions = coach() ? [] : Object.values(Q.sessions), comments = coach() ? Object.values(Q.comments) : [];
+  if (!sets.length && !sessions.length && !comments.length) { updSync(); return; }
   flushing = true; updSync();
   try {
-    await apiPost({ action: 'save', sets, sessions });
+    await apiPost({ action: 'save', sets, sessions, comments });
     sets.forEach(s => { if (Q.sets[s.id] === s) delete Q.sets[s.id]; });
     sessions.forEach(s => { if (Q.sessions[s.id] === s) delete Q.sessions[s.id]; });
+    comments.forEach(s => { if (Q.comments[s.id] === s) delete Q.comments[s.id]; });
     saveQ(); lastErr = '';
   } catch (e) { lastErr = e.message; }
   flushing = false; updSync();
 }
 function updSync() {
-  const el = $('#sync'), n = Object.keys(Q.sets).length + Object.keys(Q.sessions).length;
-  let t = '✓ збережено', warn = false;
+  const el = $('#sync'), n = coach() ? Object.keys(Q.comments).length : Object.keys(Q.sets).length + Object.keys(Q.sessions).length;
+  let t = coach() ? 'тренер' : '✓ збережено', warn = false;
   if (S.demo) t = 'демо';
   else if (!S.api) { t = 'не підключено'; warn = true; }
-  else if (coach()) t = 'перегляд';
   else if (!navigator.onLine) { t = `офлайн${n ? ' · ' + n : ''}`; warn = true; }
   else if (flushing) t = 'синхр…';
   else if (lastErr) { t = `помилка${n ? ' · ' + n : ''}`; warn = true; }
@@ -480,6 +496,27 @@ function delSet(id) {
   saveDB(); saveQ(); flush();
 }
 
+/* ---- коментарі тренера до вправ (після відео) ---- */
+const cId = (w, d, o) => `c-w${w}-d${d}-o${o}`;
+const commentOf = (w, d, o) => DB.comments.find(c => c.id === cId(w, d, o) && c.text);
+// Останній коментар тренера до цієї ж вправи з попередніх тренувань
+const prevComment = (p) => DB.comments.filter(c => c.text && c.exercise === p.name && (c.week < p.week || (c.week === p.week && c.day_no < p.day)))
+  .sort((a, b) => (b.week - a.week) || (b.day_no - a.day_no))[0];
+function putComment(w, d, o, exercise, text) {
+  const id = cId(w, d, o); text = String(text || '').trim();
+  DB.comments = DB.comments.filter(c => c.id !== id);
+  const x = text ? { id, saved_at: new Date().toISOString(), week: w, day_no: d, order: o, exercise, text, author: 'coach' } : { id, _delete: true };
+  if (text) DB.comments.push(x);
+  if (!S.demo) Q.comments[id] = x;
+  saveDB(); saveQ(); flush();
+}
+const unseenComments = () => coach() ? [] : DB.comments.filter(c => c.text && S.seenC[c.id] !== c.saved_at)
+  .sort((a, b) => (b.week - a.week) || (b.day_no - a.day_no) || (a.order - b.order));
+function newCommentsCard() {
+  const L = unseenComments(); if (!L.length) return '';
+  return `<h3 class="sec">Нове від тренера</h3>${L.map(c => `<a class="card ccard" href="#/ex/${c.week}/${c.day_no}/${c.order}"><div class="cch"><b>${esc(shortName(c.exercise))}</b><span>№${tNo(c.week, c.day_no)}</span></div><p>${esc(c.text.length > 140 ? c.text.slice(0, 140) + '…' : c.text)}</p></a>`).join('')}`;
+}
+
 /* ================= таймер ================= */
 const T = { end: 0, total: 0, iv: null, ac: null, label: '' };
 function startTimer(sec, label) {
@@ -524,7 +561,7 @@ function render(keepScroll) {
   const [r, ...a] = route();
   charts.forEach(c => { try { c.destroy(); } catch (e) {} }); charts = [];
   if (r !== 'ex') releaseWake();
-  const showBack = ['day', 'ex', 'finish', 'settings', 'color'].includes(r) || (r === 'progress' && !!a[0]);
+  const showBack = ['day', 'ex', 'finish', 'settings', 'color', 'addprog'].includes(r) || (r === 'progress' && !!a[0]);
   $('#back').hidden = !showBack; $('#gear').hidden = r === 'settings'; $('#pal').hidden = r === 'color';
   const tab = r === '' ? 'today' : ['program', 'progress', 'body'].includes(r) ? r : '';
   document.querySelectorAll('#tabs a').forEach(x => x.classList.toggle('on', x.dataset.tab === tab));
@@ -536,6 +573,7 @@ function render(keepScroll) {
     else if (r === 'progress') viewProgress(a[0]);
     else if (r === 'settings') viewSettings();
     else if (r === 'color') viewColor();
+    else if (r === 'addprog') viewAddProg();
     else if (r === 'program') viewProgram();
     else if (r === 'body') viewBody();
     else viewToday();
@@ -565,7 +603,8 @@ function viewProgram() {
   }
   const nd = nextDay();
   const lbl = { done: 'виконано', progress: 'в процесі', todo: 'не почато' };
-  app.innerHTML = (coach() ? '<div class="banner">Режим тренера — тільки перегляд</div>' : '') +
+  app.innerHTML = (coach() ? '<div class="banner">Режим тренера — перегляд і коментарі</div>' : '') +
+    `<a class="btn ghost" href="#/addprog">+ Додати програму тижня</a>` + pendingCard() +
     weeks().slice().reverse().map(w => `<h3 class="wk">Тиждень ${w}</h3>` + daysOf(w).slice().reverse().map(d => {
       const st = dayStatus(d), cur = nd && nd.week === d.week && nd.day === d.day;
       return `<a class="card day ${st} ${cur ? 'cur' : ''}" href="#/day/${d.week}/${d.day}"><div>
@@ -702,7 +741,7 @@ function viewToday() {
   if (!P().length) { viewProgram(); setTitle('Сьогодні'); return; }
   if (!selDate) selDate = today();
   const day = trainingOn(selDate), app = $('#app');
-  let html = (coach() ? '<div class="banner">Режим тренера — тільки перегляд</div>' : '') + weekStrip(selDate);
+  let html = (coach() ? '<div class="banner">Режим тренера — перегляд і коментарі</div>' : '') + weekStrip(selDate) + newCommentsCard() + (coach() ? '' : pendingCard());
   if (day) {
     const T = daySets(day), D = dayDone(day), np = nextPending(day), ss = sessOf(day.week, day.day), no = tNo(day.week, day.day);
     setTitle(`День тренування: ${day.date.slice(0, 5)}.`);
@@ -735,10 +774,11 @@ function viewDay(w, d) {
   setTitle(`Тренування ${tNo(w, d)} · ${day.date.slice(0, 5)}`);
   const item = p => {
     const n = workOf(w, d, p.order).length;
-    return `<a class="ex" href="#/ex/${w}/${d}/${p.order}"><div><b>${esc(p.name)}</b><div class="muted">${esc(planStr(p))}${p.video ? ' · відео' : ''}</div></div>
+    const cm = commentOf(w, d, p.order);
+    return `<a class="ex" href="#/ex/${w}/${d}/${p.order}"><div><b>${esc(p.name)}</b><div class="muted">${esc(planStr(p))}${p.video ? ' · відео' : ''}${cm ? ' · <span class="cmk">коментар тренера</span>' : ''}</div></div>
       <span class="cnt ${n >= p.sets ? 'full' : ''}">${n}/${p.sets}</span></a>`;
   };
-  let html = coach() ? '<div class="banner">Режим тренера — тільки перегляд</div>' : '';
+  let html = coach() ? '<div class="banner">Режим тренера — перегляд і коментарі</div>' : '';
   const it = day.items;
   for (let i = 0; i < it.length; i++) {
     const p = it[i];
@@ -866,6 +906,10 @@ function viewEx(w, d, o) {
     ${m.video ? `<div class="vid">Зніми на відео: ${esc(m.video.toLowerCase())} підхід — він позначений у списку</div>` : ''}
     ${!coach() && usesWeights(m) ? `<div class="bars" data-o="${m.order}"><span>Гриф:</span>${[null, 12, 15, 20].map(b => `<button data-bar="${b ?? ''}" class="${barOf(m) === b ? 'on' : ''}">${b == null ? 'без' : b}</button>`).join('')}</div>` : ''}
     ${coachN ? `<div class="cnote"><b>Коментар тренера</b><p>${esc(coachN)}</p></div>` : ''}
+    ${(() => { const cm = commentOf(w, d, m.order), pc = !cm && prevComment(m);
+      if (cm && !coach()) return `<div class="cnote cnew"><b>Тренер · після відео · №${tNo(w, d)}</b><p>${esc(cm.text)}</p></div>`;
+      if (pc) return `<div class="cnote"><b>Тренер · минулого разу · №${tNo(pc.week, pc.day_no)}</b><p>${esc(pc.text)}</p></div>`;
+      return ''; })()}
     ${tech ? `<details ${saved.length || multi ? '' : 'open'}><summary>Техніка і рекомендації</summary><p>${esc(tech)}</p></details>` : ''}</div>`;
   };
   let html = multi ? `<div class="banner">Суперсет: ${G.map(m => esc(tagOf(m))).join(' → ')} без паузи, відпочинок після кола${restTxt ? ' — ' + esc(restTxt) : ''}</div>` : '';
@@ -876,6 +920,10 @@ function viewEx(w, d, o) {
       return saved.length ? `<div class="card">${multi ? `<div class="sxl" style="color:${col(m)}">${esc(tagOf(m))} · ${esc(shortName(m.name))}</div>` : ''}<table class="ro"><tr><th>Підхід</th><th>Вага</th><th>Повт.</th><th>RIR</th></tr>${saved.map(s => `<tr><td>${s.is_warmup ? 'Розм. ' + s.set_no : s.set_no}</td><td>${s.weight_kg != null ? nf(s.weight_kg) : '—'}</td><td>${s.reps ?? '—'}</td><td>${rirTxt(s.rir) || '—'}</td></tr>`).join('')}</table>${c ? `<p class="muted">${esc(c)}</p>` : ''}</div>`
         : `<div class="card muted">${multi ? esc(shortName(m.name)) + ': ' : ''}ще не виконано</div>`;
     }).join('');
+    html += G.map(m => { const cm = commentOf(w, d, m.order);
+      return `<div class="card ced"><label for="cc-${m.order}">Ваш коментар${multi ? ' · ' + esc(shortName(m.name)) : ''}</label>
+        <textarea id="cc-${m.order}" placeholder="Що побачили на відео: техніка, амплітуда, що виправити…">${esc(cm ? cm.text : '')}</textarea>
+        <button class="btn sm" data-cc="${m.order}">${cm ? 'Оновити коментар' : 'Зберегти коментар'}</button></div>`; }).join('');
   } else {
     html += `<div id="sets"></div>
       <div><button class="btn sm ghost" id="addSet">${multi ? '+ коло' : '+ підхід'}</button>${G.map(m => `<button class="btn sm ghost" data-addwu="${m.order}">+ розминка${multi ? ' ' + esc(tagOf(m)) : ''}</button>`).join('')}</div>
@@ -885,7 +933,17 @@ function viewEx(w, d, o) {
     ${nextP ? `<a class="btn ghost" href="#/ex/${w}/${d}/${nextP.order}">${esc(shortName(nextP.ss ? 'Суперсет ' + nextP.ss : nextP.name).slice(0, 16))} ›</a>` : `<a class="btn" href="#/finish/${w}/${d}">Завершити ›</a>`}</div>`;
   const app = $('#app');
   app.innerHTML = html;
-  if (coach()) return;
+  if (coach()) {
+    app.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => {
+      const m = G.find(x => x.order === +b.dataset.cc), t = $('#cc-' + m.order).value;
+      putComment(w, d, m.order, m.name, t);
+      toast(t.trim() ? 'Коментар збережено — Аліна побачить його в додатку' : 'Коментар видалено');
+      b.textContent = t.trim() ? 'Оновити коментар' : 'Зберегти коментар';
+    });
+    return;
+  }
+  // учениця відкрила вправу — коментарі тренера до неї вважаємо прочитаними
+  G.forEach(m => { const cm = commentOf(w, d, m.order) || prevComment(m); if (cm) S.seenC[cm.id] = cm.saved_at; }); saveS();
   requestWake();
 
   const box = $('#sets');
@@ -1284,6 +1342,122 @@ function viewBody() {
     ${days.map(d => `<a class="card bday" href="#/day/${d.week}/${d.day}"><div class="bdh"><b>№${tNo(d.week, d.day)}</b><span class="muted">${DOW[parseD(d.date).getDay()]} ${esc(d.date.slice(0, 5))}</span></div>
       <div class="chips">${dayThemes(d).map(t => `<span>${esc(t.t)}</span>`).join('')}</div></a>`).join('')}`;
   app.querySelectorAll('.wsel button').forEach(b => b.onclick = () => { bodyWeek = +b.dataset.w; render(true); });
+}
+
+/* ---------- програма тижня від тренера (таблиця / скриншоти / текст) ---------- */
+function pendingCard() {
+  const L = (DB.pending || []); if (!L.length) return '';
+  return L.map(x => `<div class="card pend"><b>Надіслано програму тижня ${x.week}</b><p class="muted" style="margin:6px 0 0">${x.kind === 'text' ? 'Текстом' : x.kind === 'mixed' ? 'Скриншоти й текст' : `Скриншоти (${x.files})`} — чекає обробки. ${coach() ? 'Щойно її внесуть, вона з’явиться в «Програмі».' : 'Напиши Claude «є нова програма від тренера» — і вона з’явиться тут.'}</p></div>`).join('');
+}
+const EX_ALIAS = { 'трх підтягування': 'TRX підтягування', 'trx підтягування': 'TRX підтягування', 'журавель': 'Журавль' };
+const nkey = n => String(n).toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
+function canonEx(n) {
+  const k = nkey(n); if (EX_ALIAS[k]) return EX_ALIAS[k];
+  return [...new Set(P().map(p => p.name))].find(x => nkey(x) === k) || String(n).replace(/\s+/g, ' ').trim();
+}
+const cellNum = v => { const t = String(v || '').replace(',', '.').match(/^-?\d+(\.\d+)?$/); return t ? +t[0] : null; };
+const cleanRest = v => { let t = String(v || '').trim(); if (!t || t === '-') return ''; t = t.replace(/\s*мин\.?$/i, ' хв').replace(/\s*хв\.?$/i, ' хв').replace(/\s*сек\.?$/i, ' сек'); return /^\d+([.,-]\d+)?$/.test(t) ? t + ' хв' : t; };
+const cleanWu = v => { const t = String(v || '').trim(); return !t || /^[-–—]$/.test(t) ? '' : t.replace(/[хХ×*]/g, 'x').replace(/\s*x\s*/g, 'x'); };
+// Рядки, скопійовані з таблиці тренера: № | Вправа | Відео | Розминка | Вага | Повтори | Підходи | Відпочинок | Особливості
+function parseCoachTable(text) {
+  const out = [];
+  String(text || '').split(/\r?\n/).forEach(line => {
+    const c = line.split('\t').map(x => x.trim());
+    if (c.filter(Boolean).length < 3 || c.some(x => /^вправа$/i.test(x))) return;
+    const i = c.findIndex(x => /[A-Za-zА-Яа-яІіЇїЄєҐґ]{3,}/.test(x) && !/трен[иуі]р?ов|трен[уи]вання|^аліна$/i.test(x));
+    if (i < 0) return;
+    const reps = cellNum(c[i + 4]), sets = cellNum(c[i + 5]);
+    if (reps == null && sets == null) return;
+    let mark = ''; for (let j = i - 1; j >= 0; j--) if (cellNum(c[j]) != null) { mark = c[j]; break; }
+    out.push({ mark, name: canonEx(c[i]), video: /^[-–—]$/.test(c[i + 1] || '') ? '' : (c[i + 1] || ''), warmup: cleanWu(c[i + 2]),
+      w: cellNum(c[i + 3]), reps, sets: sets || 1, rest: cleanRest(c[i + 6]), notes: c.slice(i + 7).filter(Boolean).join(' ') });
+  });
+  // однаковий № поспіль = суперсет
+  let letter = 0;
+  for (let k = 0; k < out.length;) {
+    let e = k; while (e + 1 < out.length && out[e + 1].mark && out[e + 1].mark === out[k].mark) e++;
+    for (let j = k; j <= e; j++) { out[j].ss = e > k ? 'ABCDEFG'[letter] : ''; out[j].order = j + 1; }
+    if (e > k) letter++;
+    k = e + 1;
+  }
+  return out;
+}
+const csvCell = v => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+async function shrinkImage(file) {
+  const img = await createImageBitmap(file), k = Math.min(1, 1800 / Math.max(img.width, img.height));
+  const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+  cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', .85);
+}
+function viewAddProg() {
+  setTitle('Програма тижня');
+  const lastW = weeks().at(-1) || 0, lastDays = lastW ? daysOf(lastW) : [];
+  const nextDates = lastDays.length ? lastDays.map(d => { const t = parseD(d.date); t.setDate(t.getDate() + 7); return fmtD(t); }) : ['', '', ''];
+  const st = { mode: 'table', n: Math.max(3, nextDates.length), parsed: null, imgs: [] };
+  const draw = () => {
+    $('#app').innerHTML = `<p class="muted" style="margin:4px 2px 0">${coach() ? 'Додайте програму наступного тижня — Аліна побачить її в додатку.' : 'Програму від тренера можна додати й самій.'}</p>
+      <div class="card"><label for="apw">Тиждень</label><input class="f" id="apw" inputmode="numeric" value="${esc(st.week || String(lastW + 1))}">
+        <label>Дати тренувань</label><div class="dts">${Array.from({ length: st.n }, (_, i) => `<input class="f" data-dt="${i}" placeholder="дд.мм.рррр" value="${esc(nextDates[i] || '')}">`).join('')}</div>
+        <button class="btn sm ghost" id="apn">+ тренування</button></div>
+      <div class="seg" id="aps">${[['table', 'Таблиця'], ['image', 'Скриншот'], ['text', 'Текст']].map(([k, t]) => `<button data-m="${k}" class="${st.mode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <div id="apb"></div>`;
+    $('#apn').onclick = () => { keep(); st.n++; draw(); };
+    $('#aps').onclick = e => { const b = e.target.closest('button'); if (b) { keep(); st.mode = b.dataset.m; st.parsed = null; draw(); } };
+    body();
+  };
+  const keep = () => { document.querySelectorAll('[data-dt]').forEach(x => { nextDates[+x.dataset.dt] = x.value.trim(); }); st.week = $('#apw').value.trim(); };
+  const meta = () => { keep(); const week = +st.week, dates = nextDates.slice(0, st.n).map(normDate); return { week, dates }; };
+  const send = async (payload, btn) => {
+    const { week, dates } = meta();
+    if (!week) return toast('Вкажи номер тижня');
+    if (weeks().includes(week) && payload.kind === 'csv') return toast(`Тиждень ${week} уже є в програмі`);
+    if (S.demo) {
+      if (payload.kind !== 'csv') return toast('У демо скриншоти й текст не надсилаються');
+      DB.program.push(...st.parsed.flatMap((rows, di) => rows.map(r => normP({ week, date: dates[di], day_no: di + 1, order: r.order, superset: r.ss, exercise: r.name, video: r.video, warmup: r.warmup, weight_kg: r.w, reps: r.reps, sets: r.sets, rest: r.rest, notes: r.notes }))).filter(Boolean));
+      saveDB(); toast(`Тиждень ${week} додано (демо)`); location.hash = '#/program'; return;
+    }
+    if (!S.api) return toast('Спершу підключи таблицю в налаштуваннях');
+    btn.disabled = true; btn.textContent = 'Надсилаю…';
+    try {
+      const j = await apiPost({ action: 'program', week, dates: dates.filter(Boolean).join(', '), ...payload });
+      toast((j.report || []).join(' · ') || 'Надіслано');
+      await refresh(true); location.hash = '#/program';
+    } catch (e) { toast('Не вдалося: ' + e.message); btn.disabled = false; btn.textContent = 'Спробувати ще раз'; }
+  };
+  const body = () => {
+    const B = $('#apb');
+    if (st.mode === 'table') {
+      B.innerHTML = `<p class="muted" style="margin:10px 2px 0">У своїй таблиці виділіть рядки вправ одного тренування (від № до «Особливостей»), скопіюйте і вставте сюди. Однаковий № поспіль — суперсет.</p>
+        ${Array.from({ length: st.n }, (_, i) => `<label for="apt${i}">Тренування ${i + 1}</label><textarea id="apt${i}" data-tt="${i}" placeholder="Вставте рядки з таблиці"></textarea>`).join('')}
+        <button class="btn ghost" id="apc">Перевірити</button><div id="apv"></div>`;
+      $('#apc').onclick = () => {
+        st.parsed = Array.from({ length: st.n }, (_, i) => parseCoachTable($('#apt' + i).value));
+        const known = new Set(P().map(p => p.name)), total = st.parsed.reduce((a, r) => a + r.length, 0);
+        const { week, dates } = meta();
+        $('#apv').innerHTML = !total ? `<div class="card muted">Не вдалося розпізнати рядки таблиці. Можна надіслати як <b>скриншот</b> або <b>текст</b> — їх оброблять окремо.</div>`
+          : st.parsed.map((rows, i) => rows.length ? `<div class="card"><b>Тренування ${i + 1}${dates[i] ? ' · ' + esc(dates[i]) : ''}</b><table class="pv"><tr><th>#</th><th>Вправа</th><th>План</th></tr>${rows.map(r => `<tr><td>${r.ss ? `<span class="sst">${r.ss}</span>` : ''}${r.order}</td><td>${esc(r.name)}${known.has(r.name) ? '' : '<span class="new">нова вправа</span>'}${r.video ? `<span class="new">відео: ${esc(r.video)}</span>` : ''}</td><td>${r.w != null ? nf(r.w) + ' кг · ' : ''}${r.sets}×${r.reps ?? '?'}${r.rest ? '<br><span class="muted">' + esc(r.rest) + '</span>' : ''}${r.warmup ? '<br><span class="muted">розм. ' + esc(r.warmup) + '</span>' : ''}</td></tr>`).join('')}</table></div>` : '').join('')
+            + `<button class="btn" id="aps2">Зберегти програму тижня ${week || ''}</button>`;
+        const sb = $('#aps2'); if (sb) sb.onclick = () => {
+          const { week, dates } = meta();
+          const csv = st.parsed.flatMap((rows, di) => rows.map(r => [week, dates[di] || '', di + 1, r.order, r.ss, r.name, r.video, r.warmup, r.w, r.reps, r.sets, r.rest, r.notes].map(csvCell).join(','))).join('\n');
+          send({ kind: 'csv', csv }, sb);
+        };
+      };
+    } else if (st.mode === 'image') {
+      B.innerHTML = `<p class="muted" style="margin:10px 2px 0">Додайте скриншоти програми (можна кілька). Їх обробить Claude і внесе в програму.</p>
+        <label class="btn ghost" for="apf" style="margin-top:12px">Обрати скриншоти</label><input type="file" id="apf" accept="image/*" multiple hidden>
+        <div class="thumbs" id="apth">${st.imgs.map(u => `<img src="${u}" alt="">`).join('')}</div>
+        <button class="btn" id="aps3" ${st.imgs.length ? '' : 'disabled'}>Надіслати${st.imgs.length ? ' (' + st.imgs.length + ')' : ''}</button>`;
+      $('#apf').onchange = async e => { for (const f of e.target.files) { try { st.imgs.push(await shrinkImage(f)); } catch (err) {} } keep(); body(); };
+      $('#aps3').onclick = e => send({ kind: 'image', images: st.imgs.map(u => ({ mime: 'image/jpeg', data: u.split(',')[1] })) }, e.target);
+    } else {
+      B.innerHTML = `<p class="muted" style="margin:10px 2px 0">Напишіть програму будь-як: вправи, вага, підходи × повтори, відпочинок, примітки. Її обробить Claude.</p>
+        <textarea id="apx" style="min-height:220px" placeholder="Тренування 1&#10;1. Болгарський спліт-присід — 7 кг, 3×12, відп. 2-3 хв, відео останній&#10;…"></textarea>
+        <button class="btn" id="aps4">Надіслати</button>`;
+      $('#aps4').onclick = e => { const t = $('#apx').value.trim(); if (!t) return toast('Текст порожній'); send({ kind: 'text', text: t }, e.target); };
+    }
+  };
+  draw();
 }
 
 /* ---------- екран «Колір» ---------- */
