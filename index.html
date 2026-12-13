@@ -183,6 +183,11 @@ pre.rep{white-space:pre-wrap;font:11.88px/1.5 ui-monospace,SFMono-Regular,Menlo,
 table{width:100%;border-collapse:collapse;font-size:12.32px;font-variant-numeric:lining-nums tabular-nums}
 th,td{text-align:left;padding:8px 4px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:600;font-size:10.56px}
 .chart{position:relative;height:200px;margin:8px 0 4px}.chart.sm{height:150px}
+.wtop{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}.wbig{font:300 34px/1.1 var(--serif);color:#fff;margin-top:4px}.wbig small{font-size:15px;color:var(--mut)}
+.wdl{display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:11px;color:var(--mut);text-align:right}.wdl b{color:var(--gold);font-weight:600}
+.wrng{margin:12px 0 0}.wsel.wrng button{height:28px;padding:0 12px;font-size:11px}.wform{display:grid;grid-template-columns:1fr 1.2fr auto;gap:8px;margin-top:10px}.wform .f{margin:0}.wform .btn{margin:0;width:auto;padding:0 16px}
+.whist{margin-top:12px}.whist summary{cursor:pointer;color:var(--mut);font-size:12px;letter-spacing:.04em}.wrow{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}.wrow span{flex:1}.wrow b{font-weight:500}
+.wdel{background:none;border:0;color:var(--mut);font-size:18px;padding:0 4px;min-width:28px}.wdel.armed{font-size:11px;color:var(--acc)}
 .mot{border-radius:16px;padding:8px 14px 4px;margin:0 0 6px;border:1px solid rgba(240,98,58,.35);background:linear-gradient(160deg,rgba(194,45,12,.28),rgba(23,17,15,.9) 70%)}
 .mk{font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin-bottom:8px}
 .mi{display:grid;grid-template-columns:12px 1fr;gap:10px;align-items:start;padding:7px 0}.mi+.mi{border-top:1px solid var(--line)}
@@ -314,10 +319,12 @@ const DEMO = [
 let S = Object.assign({ api: '', token: '', step: 2.5, demo: false, role: 'write', readToken: '', bars: {}, plates: [20, 15, 10, 5, 2.5, 1.25] }, store.get('settings', {}));
 if (!S.bars || typeof S.bars !== 'object') S.bars = {};
 if (!Array.isArray(S.plates) || !S.plates.length) S.plates = [20, 15, 10, 5, 2.5, 1.25];
-let DB = Object.assign({ program: [], log: [], sessions: [], comments: [] }, store.get('db', {}));
-let Q = Object.assign({ sets: {}, sessions: {}, comments: {} }, store.get('queue', {}));
+let DB = Object.assign({ program: [], log: [], sessions: [], comments: [], weights: [] }, store.get('db', {}));
+let Q = Object.assign({ sets: {}, sessions: {}, comments: {}, weights: {} }, store.get('queue', {}));
 if (!Array.isArray(DB.comments)) DB.comments = [];
 if (!Q.comments) Q.comments = {};
+if (!Q.weights) Q.weights = {};
+if (!Array.isArray(DB.weights)) DB.weights = [];
 if (!S.seenC || typeof S.seenC !== 'object') S.seenC = {};
 const saveS = () => store.set('settings', S), saveDB = () => store.set('db', DB), saveQ = () => store.set('queue', Q);
 const coach = () => S.role === 'read';
@@ -331,7 +338,7 @@ let charts = [];
   const wasDemo = S.demo;
   S.api = q.get('api'); S.token = q.get('token') || ''; S.demo = false;
   if (q.get('coach') === '1') S.role = 'read';
-  if (wasDemo) { DB = { program: [], log: [], sessions: [], comments: [] }; Q = { sets: {}, sessions: {}, comments: {} }; saveDB(); saveQ(); }
+  if (wasDemo) { DB = { program: [], log: [], sessions: [], comments: [], weights: [] }; Q = { sets: {}, sessions: {}, comments: {}, weights: {} }; saveDB(); saveQ(); }
   saveS();
   history.replaceState(null, '', location.pathname + location.hash);
 })();
@@ -390,6 +397,7 @@ async function refresh(silent) {
     DB.sessions = mergeById(j.sessions.map(normSess), Q.sessions);
     DB.comments = mergeById((j.comments || []).map(normC), Q.comments);
     DB.pending = Array.isArray(j.pending) ? j.pending : [];
+    if (Array.isArray(j.weights)) DB.weights = mergeById(j.weights.map(normWt).filter(Boolean), Q.weights);
     saveDB(); lastErr = '';
     const r = route()[0];
     if (!['ex', 'finish', 'settings'].includes(r)) render(true);
@@ -399,14 +407,16 @@ async function refresh(silent) {
 async function flush() {
   if (flushing || !S.api || S.demo || !navigator.onLine) { updSync(); return; }
   // Тренер надсилає лише свої коментарі; учениця — підходи й сесії
-  const sets = coach() ? [] : Object.values(Q.sets), sessions = coach() ? [] : Object.values(Q.sessions), comments = coach() ? Object.values(Q.comments) : [];
-  if (!sets.length && !sessions.length && !comments.length) { updSync(); return; }
+  const sets = coach() ? [] : Object.values(Q.sets), sessions = coach() ? [] : Object.values(Q.sessions), comments = coach() ? Object.values(Q.comments) : [], weights = coach() ? [] : Object.values(Q.weights);
+  if (!sets.length && !sessions.length && !comments.length && !weights.length) { updSync(); return; }
   flushing = true; updSync();
   try {
-    await apiPost({ action: 'save', sets, sessions, comments });
+    const res = await apiPost({ action: 'save', sets, sessions, comments, weights });
     sets.forEach(s => { if (Q.sets[s.id] === s) delete Q.sets[s.id]; });
     sessions.forEach(s => { if (Q.sessions[s.id] === s) delete Q.sessions[s.id]; });
     comments.forEach(s => { if (Q.comments[s.id] === s) delete Q.comments[s.id]; });
+    // вага знімається з черги лише коли таблиця вже вміє її зберігати (новий Code.gs відповідає weights_ok)
+    if (res && res.weights_ok) weights.forEach(s => { if (Q.weights[s.id] === s) delete Q.weights[s.id]; });
     saveQ(); lastErr = '';
   } catch (e) { lastErr = e.message; }
   flushing = false; updSync();
@@ -1239,7 +1249,7 @@ function mkChart(canvas, labels, sets, opt = {}) {
     options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
       plugins: { legend: { display: sets.length > 1, labels: { color: tx, boxWidth: 10, font: { family: 'Montserrat', size: 11 } } },
         tooltip: { callbacks: { label: c => `${c.dataset.label}: ${nf(c.parsed.y)}${opt.unit || ''}` } } },
-      scales: { x: { ticks: { color: tx, font: { family: 'Montserrat', size: 10 } }, grid: { display: false } },
+      scales: { x: { ticks: { color: tx, font: { family: 'Montserrat', size: 10 }, ...(opt.xMax ? { maxTicksLimit: opt.xMax, maxRotation: 0, autoSkip: true } : {}) }, grid: { display: false } },
         y: { min: opt.min, max: opt.max, ticks: { color: tx, stepSize: opt.step, font: { family: 'Montserrat', size: 10 } }, grid: { color: gr } } } } }));
   return true;
 }
@@ -1316,6 +1326,81 @@ function viewProgressEx(name, byEx) {
 
 /* ================= вкладка «Тіло» ================= */
 let bodyWeek = null;
+/* ---------- вага ---------- */
+// Історія ваги за 2026 р. з іншого додатка (скриншоти Аліни, 12.12.2026). Записи з таблиці/додатка мають пріоритет за датою.
+const WEIGHT_SEED = [['11.05.2026', 71.4], ['17.05.2026', 72.4], ['23.05.2026', 71.2], ['20.06.2026', 71.6], ['12.09.2026', 71.6],
+  ['03.10.2026', 71.8], ['17.10.2026', 72.5], ['18.10.2026', 71.8], ['25.10.2026', 71.4], ['01.11.2026', 71], ['10.11.2026', 71.6],
+  ['15.11.2026', 70.7], ['20.11.2026', 70.2], ['30.11.2026', 70], ['04.12.2026', 69.9], ['07.12.2026', 69.3]];
+const wtId = d => { const p = d.split('.'); return `wt-${p[2]}-${p[1]}-${p[0]}`; };
+const normWt = r => { const d = normDate(r.date), kg = num(r.kg); return d && kg ? { id: String(r.id || wtId(d)), date: d, kg, saved_at: String(r.saved_at || '') } : null; };
+function weightList() {
+  const m = new Map(WEIGHT_SEED.map(([d, kg]) => [wtId(d), { id: wtId(d), date: d, kg }]));
+  DB.weights.forEach(x => m.set(x.id, x));
+  Object.values(Q.weights).forEach(x => { if (x._delete) m.delete(x.id); else m.set(x.id, x); });
+  return [...m.values()].filter(x => x.kg).sort((a, b) => parseD(a.date) - parseD(b.date));
+}
+function putWeight(date, kg) {
+  const d = normDate(date), id = wtId(d), x = { id, date: d, kg, saved_at: new Date().toISOString() };
+  DB.weights = DB.weights.filter(w => w.id !== id).concat(x);
+  if (!S.demo) Q.weights[id] = x;
+  saveDB(); saveQ(); flush();
+}
+function delWeight(id) {
+  DB.weights = DB.weights.filter(w => w.id !== id);
+  Q.weights[id] = { id, _delete: true };
+  saveDB(); saveQ(); flush();
+}
+const MON_G = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+const MON_S = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
+const dLong = d => { const t = parseD(d); return `${t.getDate()} ${MON_G[t.getMonth()]}`; };
+const dShort = d => { const t = parseD(d); return `${t.getDate()} ${MON_S[t.getMonth()]}`; };
+let wtRange = 0; // 0 — усе, інакше кількість місяців
+function weightCard() {
+  const all = weightList();
+  if (!all.length) return '<div class="card muted">Запиши вагу — і тут з’явиться графік.</div>';
+  const last = all.at(-1), lastT = parseD(last.date);
+  const since = m => { const t = new Date(lastT); t.setMonth(t.getMonth() - m); return t; };
+  const list = wtRange ? all.filter(x => parseD(x.date) >= since(wtRange)) : all;
+  const ref = (days) => { const t = new Date(lastT); t.setDate(t.getDate() - days); return [...all].reverse().find(x => parseD(x.date) <= t); };
+  const dlt = (a, b) => { if (!a || !b) return ''; const v = f1(b.kg - a.kg); return `${v > 0 ? '+' : v < 0 ? '−' : ''}${nf(Math.abs(v))} кг`; };
+  const m1 = ref(28), first = all[0];
+  return `<div class="card wcard">
+      <div class="wtop"><div><span class="muted">Поточна вага · ${dLong(last.date)}</span><div class="wbig">${nf(last.kg)}<small> кг</small></div></div>
+        <div class="wdl">${m1 ? `<span><b>${dlt(m1, last)}</b> за місяць</span>` : ''}${first !== last ? `<span><b>${dlt(first, last)}</b> з ${dShort(first.date)}</span>` : ''}</div></div>
+      <div class="wsel wrng">${[[3, '3 міс'], [6, '6 міс'], [0, 'Усе']].map(([m, t]) => `<button data-m="${m}" class="${m === wtRange ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <div class="chart"><canvas id="wtc"></canvas></div>
+      ${coach() ? '' : `<div class="wform"><input class="f" id="wkg" inputmode="decimal" autocomplete="off" placeholder="кг">
+        <input class="f" id="wdt" value="${today()}" aria-label="Дата"><button class="btn sm" id="wsave">Записати</button></div>`}
+      <details class="whist"><summary>Історія записів</summary>${[...all].reverse().map(x => `<div class="wrow"><span>${dLong(x.date)} ${parseD(x.date).getFullYear() !== new Date().getFullYear() ? parseD(x.date).getFullYear() : ''}</span><b>${nf(x.kg)} кг</b>${coach() ? '' : `<button class="wdel" data-id="${x.id}" aria-label="Видалити">×</button>`}</div>`).join('')}</details>
+    </div>`;
+}
+function bindWeight(app) {
+  app.querySelectorAll('.wrng button').forEach(b => b.onclick = () => { wtRange = +b.dataset.m; render(true); });
+  const sv = $('#wsave');
+  if (sv) sv.onclick = () => {
+    const kg = num($('#wkg').value), d = normDate($('#wdt').value.trim());
+    if (!kg || kg < 30 || kg > 200) return toast('Вкажи вагу в кг, напр. 69,3');
+    if (!d || !parseD(d)) return toast('Дата у форматі дд.мм.рррр');
+    putWeight(d, f1(kg)); toast('Вагу записано'); render(true);
+  };
+  app.querySelectorAll('.wdel').forEach(b => b.onclick = () => { if (confirmDel(b)) { delWeight(b.dataset.id); render(true); } });
+  const all = weightList(), lastT = all.length ? parseD(all.at(-1).date) : null;
+  const list = wtRange && lastT ? all.filter(x => { const t = new Date(lastT); t.setMonth(t.getMonth() - wtRange); return parseD(x.date) >= t; }) : all;
+  if (list.length) whenChart(() => {
+    const cs = getComputedStyle(document.documentElement), acc = cs.getPropertyValue('--acc').trim(), ink = cs.getPropertyValue('--mut').trim();
+    const lo = Math.floor(Math.min(...list.map(x => x.kg)) - .5), hi = Math.ceil(Math.max(...list.map(x => x.kg)) + .5);
+    mkChart($('#wtc'), list.map(x => dShort(x.date)), [{ label: 'Вага', data: list.map(x => x.kg), color: acc,
+      pointColors: list.map((x, i) => i === list.length - 1 ? acc : ink), radii: list.map((x, i) => i === list.length - 1 ? 6 : 3) }], { min: lo, max: hi, step: 1, unit: ' кг', xMax: 5 });
+  });
+}
+// друге натискання на × протягом 3 с — видалити (без системних діалогів)
+function confirmDel(b) {
+  if (b.dataset.armed) return true;
+  b.dataset.armed = '1'; b.textContent = 'видалити?'; b.classList.add('armed');
+  setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = '×'; b.classList.remove('armed'); } }, 3000);
+  return false;
+}
+
 function viewBody() {
   setTitle('Тіло');
   const app = $('#app'), ws = weeks();
@@ -1338,10 +1423,10 @@ function viewBody() {
     <div class="card">${bodySVG(mus)}
       ${GROUPS.filter(([g]) => grp[g]).map(([g, l]) => `<div class="gbar"><span>${l}${GROUP_WHY[g] ? `<small>${GROUP_WHY[g]}</small>` : ''}</span><i><b style="width:${Math.round(grp[g] / totG * 100)}%"></b></i><span>${Math.round(grp[g] / totG * 100)}%</span></div>`).join('')}
       <p class="muted" style="margin:10px 0 0">Яскравіше — більше підходів на м'яз за тиждень.</p></div>
-    <h3 class="sec">По тренуваннях</h3>
-    ${days.map(d => `<a class="card bday" href="#/day/${d.week}/${d.day}"><div class="bdh"><b>№${tNo(d.week, d.day)}</b><span class="muted">${DOW[parseD(d.date).getDay()]} ${esc(d.date.slice(0, 5))}</span></div>
-      <div class="chips">${dayThemes(d).map(t => `<span>${esc(t.t)}</span>`).join('')}</div></a>`).join('')}`;
-  app.querySelectorAll('.wsel button').forEach(b => b.onclick = () => { bodyWeek = +b.dataset.w; render(true); });
+    <h3 class="sec">Вага</h3>
+    ${weightCard()}`;
+  app.querySelectorAll('.wsel:not(.wrng) button').forEach(b => b.onclick = () => { bodyWeek = +b.dataset.w; render(true); });
+  bindWeight(app);
 }
 
 /* ---------- програма тижня від тренера (таблиця / скриншоти / текст) ---------- */

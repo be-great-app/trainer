@@ -10,6 +10,7 @@ const NAMES = {
   log: 'Журнал',
   sessions: 'Сесії',
   comments: 'Коментарі',
+  weights: 'Вага',
   settings: 'Налаштування'
 };
 
@@ -20,6 +21,7 @@ const HEAD = {
         'weight_kg', 'reps', 'rir', 'is_warmup', 'comment', 'video_url'],
   sessions: ['id', 'date', 'week', 'day_no', 'started_at', 'finished_at', 'wellbeing_1_5', 'comment'],
   comments: ['id', 'saved_at', 'week', 'day_no', 'order', 'exercise', 'text', 'author'],
+  weights: ['id', 'date', 'kg', 'saved_at'],
   settings: ['key', 'value']
 };
 
@@ -35,7 +37,7 @@ function setup() {
     }
   });
   // Журнал і сесії зберігаємо як текст, щоб Таблиця не перетворювала дати і числа.
-  ['log', 'sessions', 'comments'].forEach(function (k) {
+  ['log', 'sessions', 'comments', 'weights'].forEach(function (k) {
     ss.getSheetByName(NAMES[k]).getRange('A:Z').setNumberFormat('@');
   });
   ss.getSheetByName(NAMES.program).getRange('B:B').setNumberFormat('@');
@@ -62,7 +64,8 @@ function doGet(e) {
       program: rows_('program').filter(function (r) { return String(r.exercise || '').trim(); }),
       log: rows_('log').filter(function (r) { return r.id; }),
       sessions: rows_('sessions').filter(function (r) { return r.id; }),
-      comments: rows_('comments').filter(function (r) { return r.id; })
+      comments: rows_('comments').filter(function (r) { return r.id; }),
+      weights: rows_('weights').filter(function (r) { return r.id; })
     };
     if (imported.length) res.imported = imported;
     try { res.pending = pending_(); } catch (err) { res.pending = []; }
@@ -98,7 +101,8 @@ function doPost(e) {
     }
     upsert_('log', b.sets || []);
     upsert_('sessions', b.sessions || []);
-    return out_({ ok: true });
+    upsert_('weights', b.weights || []);
+    return out_({ ok: true, weights_ok: true });
   } catch (err) {
     return out_({ ok: false, error: String(err.message || err) });
   } finally {
@@ -243,7 +247,7 @@ function out_(o) {
 function sheet_(k) {
   const ss = SpreadsheetApp.getActive();
   let sh = ss.getSheetByName(NAMES[k]);
-  if (!sh && k === 'comments') {   // аркуш коментарів тренера створюється сам при першому зверненні
+  if (!sh && (k === 'comments' || k === 'weights')) {   // аркуш коментарів тренера створюється сам при першому зверненні
     sh = ss.insertSheet(NAMES[k]);
     sh.getRange(1, 1, 1, HEAD[k].length).setValues([HEAD[k]]).setFontWeight('bold');
     sh.setFrozenRows(1);
